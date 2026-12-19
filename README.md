@@ -1,0 +1,3 @@
+ - Created from https://github.com/huyster/esp32-s3-template.
+ - Connects to LibreHardwareMonitor for stats.
+ - Implements LVGL on 2" 320x240 TFT.
