@@ -2,10 +2,13 @@
 #include <TFT_eSPI.h>
 #include <wifi_helper.h>
 #include <ota_helper.h>
-#include <tft_helper.h>
+#include <https_helper.h>
 #include "ui/ui.h"
 #include <ui/vars.h>
 #include <ui/screens.h>
+#include "lhm_json_parser.h"
+#include "app_helper.h"
+
 
 // Boot screen volatiles...
 volatile bool v_show_boot_page = false;
@@ -24,6 +27,13 @@ TFT_eSPI tft = TFT_eSPI();
 #define BUF_SIZE_BYTES (SCREEN_WIDTH * BUF_LINES * sizeof(lv_color_t))
 static lv_color_t *buf1 = nullptr;
 static lv_color_t *buf2 = nullptr;
+volatile bool v_show_warning = true;
+static char v_pc_name[20];
+static volatile float v_cpu_load = 0.0f;
+static volatile float v_gpu_load = 0.0f;
+
+// Libre Hardware Monitor settings...
+#define LHM_URL "http://192.168.1.107:8085/data.json"
 
 
 // Variables here...
@@ -38,6 +48,7 @@ static uint32_t my_tick_get_cb(void);
 
 void processOtaStatus(OtaStatusEnum status, int progress);
 void processNetworkStatus(WifiStatusEnum status, const char *additionalInfo);
+void pollForData(void *parameter);
 
 void updateMatrixRain(TFT_eSPI &tft, bool reset = false);
 
@@ -78,39 +89,90 @@ void setup()
         0
     );
 
-    // runDiagnostics(tft);
+    //5. Poll LHM for data...
+    static PollerConfig pollerConfig = {
+        .url = LHM_URL,
+        .pollIntervalMs = 1000,
+        .httpTimeoutMs = 5000,
+        .filter = JsonDocument()
+    };
+
+    JsonVariant node = pollerConfig.filter.to<JsonVariant>();
+    for (int depth = 0; depth < 7; depth++)
+    {
+        node["Text"] = true;
+        node["SensorId"] = true;
+        node["Value"] = true;
+        node = node["Children"][0].to<JsonVariant>();
+    }
+    node.set(true);
+
+    xTaskCreatePinnedToCore(
+        pollForData,
+        "LHM_Poller",
+        4096*2,
+        &pollerConfig,
+        1,
+        NULL,
+        0
+    );
 }
 
+// Add smoothed display variables alongside your volatile target variables
+float disp_cpu_load = 0.0f;
+float disp_gpu_load = 0.0f;
 void loop()
 {
-    static bool bootScreenInitialised = false;
+    static int currentScreen = -1;
 
     if (v_show_boot_page)
     {
-        if (!bootScreenInitialised)
+        if (currentScreen != SCREEN_ID_BOOTING)
         {
             loadScreen(SCREEN_ID_BOOTING);
             lv_obj_invalidate(lv_screen_active());
-            bootScreenInitialised = true;
+            currentScreen = SCREEN_ID_BOOTING;
         }
 
         set_var_boot_status_text(v_boot_status);
         set_var_status_details_text(v_boot_status_details);
-
-        ui_tick();
-        lv_timer_handler();
-        delay(10);
     }
     else
     {
-        if (bootScreenInitialised)
+        bool forceStyleUpdate = false;
+        if (currentScreen != SCREEN_ID_MONITOR)
         {
-            updateMatrixRain(tft, true); // Reset Matrix rain cleanly when leaving boot/OTA page
-            bootScreenInitialised = false;
+            loadScreen(SCREEN_ID_MONITOR);
+            lv_obj_invalidate(lv_screen_active());
+            currentScreen = SCREEN_ID_MONITOR;
+            forceStyleUpdate = true;
         }
-        updateMatrixRain(tft);
+
+        // Smoothly glide 15% closer to the target every 16ms frame (~60 FPS)
+        disp_cpu_load += (v_cpu_load - disp_cpu_load) * 0.15f;
+        disp_gpu_load += (v_gpu_load - disp_gpu_load) * 0.15f;
+
+        // Snap when within 0.1% so LVGL stops redrawing once settled
+        if (fabsf(v_cpu_load - disp_cpu_load) < 0.1f)
+        {
+            disp_cpu_load = v_cpu_load;
+        }
+        if (fabsf(v_gpu_load - disp_gpu_load) < 0.1f)
+        {
+            disp_gpu_load = v_gpu_load;
+        }
+        set_var_cpu_load(disp_cpu_load);
+        set_var_gpu_load(disp_gpu_load);
+        set_var_pc_name(v_pc_name);
+        set_warning(v_show_warning);
+        update_monitoring_styles(forceStyleUpdate);
     }
+
+    ui_tick();
+    lv_timer_handler();
+    delay(16);
 }
+
 
 
 void networkTask(void *parameter)
@@ -200,7 +262,7 @@ void processNetworkStatus(WifiStatusEnum status, const char *additionalInfo)
             v_show_boot_page = false;
             break;
         case NTP_SYNCING:
-            strlcpy(v_boot_status, "NTP Syncing time", sizeof(v_boot_status));
+            strlcpy(v_boot_status, "NTP Syncing time.", sizeof(v_boot_status));
             v_show_boot_page = true;
             break;
         case NTP_SYNCED:
@@ -217,6 +279,107 @@ void processNetworkStatus(WifiStatusEnum status, const char *additionalInfo)
             break;
     }
 }
+
+void pollForData(void *parameter)
+{
+    // Cast void* back to your struct pointer (with safe defaults if null)
+    const PollerConfig *cfg = (const PollerConfig *)parameter;
+    const char *url = (cfg != nullptr && cfg->url != nullptr) ? cfg->url : LHM_URL;
+    uint32_t pollIntervalMs = (cfg != nullptr && cfg->pollIntervalMs > 0) ? cfg->pollIntervalMs : 1000;
+    uint32_t httpTimeoutMs = (cfg != nullptr && cfg->httpTimeoutMs > 0) ? cfg->httpTimeoutMs : 5000;
+    const JsonDocument *cfgFilter = (cfg != nullptr && !cfg->filter.isNull()) ? &cfg->filter : nullptr;
+
+    TickType_t xLastWakeTime = xTaskGetTickCount();
+    JsonDocument doc;
+
+    // 1. Define arrays in the exact order of display...
+    const char* chipSensors[2][2] = {{ "/intelcpu/0/load/0", "/intelcpu/0/temperature/10" }, { "/gpu-nvidia/0/load/0", "/gpu-nvidia/0/temperature/0" }};
+    ChipDetails polledChips[2];
+    const char* drivePrefixes[4] = {"/nvme/2", "/ssd/0", "/nvme/1", "/ssd/3"};
+    DriveDetails polledDrives[4];
+
+    for (;;)
+    {
+        if (!wiFiIsConnected() || v_show_boot_page)
+        {
+            v_show_warning = true;
+            vTaskDelay(pdMS_TO_TICKS(250));
+            xLastWakeTime = xTaskGetTickCount(); // Prevent burst catch-up once Wi-Fi reconnects
+            continue;
+        }
+
+        if(httpGetJson(url, doc, nullptr, httpTimeoutMs, nullptr, cfgFilter))
+        {
+            v_show_warning = false;
+
+            const char* pcName = doc["Children"][0]["Text"] | "Unknown";
+            if (strcmp(v_pc_name, pcName) != 0)
+            {
+                strlcpy(v_pc_name, pcName, sizeof(v_pc_name));
+            }
+
+            // 2. Loop and populate the temporary ChipDetails, and DriveDetails arrays...
+            const char* tempString;
+            for (int i = 0; i < 2; i++)
+            {
+                tempString = findSensorValue(doc, chipSensors[i][0]);
+                polledChips[i].load = tempString != nullptr ? atof(tempString) : 0.0f;
+
+                tempString = findSensorValue(doc, chipSensors[i][1]);
+                polledChips[i].temp = tempString != nullptr ? atof(tempString) : 0.0f;
+            }
+
+            v_cpu_load = polledChips[0].load;
+            v_gpu_load = polledChips[1].load;
+
+            for (size_t i = 0; i < 4; i++)
+            {
+                const char* prefix = drivePrefixes[i];
+                tempString = nullptr;
+
+                // Drive Name
+                tempString = findHardwareNameByPrefix(doc, prefix);
+                strlcpy(polledDrives[i].name, tempString ? tempString : "N/A", sizeof(polledDrives[i].name));
+
+                // Free Space (Note: set_drive_details will append " free" for you!)
+                tempString = findSensorValue(doc, prefix, "Data", "Free Space");
+                strlcpy(polledDrives[i].space, tempString ? tempString : "", sizeof(polledDrives[i].space));
+
+                // Usage Percentage
+                tempString = findSensorValue(doc, prefix, "Load", "Used Space");
+                polledDrives[i].load = tempString ? atof(tempString) : 0.0f;
+            }
+
+            // 3. Commit all deatails to global LVGL state in one call
+            set_monitoring_details(polledChips, polledDrives);            
+        }
+        else
+        {
+            Serial.println("httpsGetJson failed.");
+            v_show_warning = true;
+        }
+
+        vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(pollIntervalMs));
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 //// temporary toy function showing matrix-style falling characters for fun...
