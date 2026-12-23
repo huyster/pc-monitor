@@ -26,3 +26,5 @@ struct PollerConfig
 void set_warning(bool showWarning);
 void set_monitoring_details(const ChipDetails (&chips)[2], const DriveDetails (&drives)[4]);
 void update_monitoring_styles(bool forceUpdate = false);
+void setRoomTempStr(float roomTemp);
+void setRoomHumidityStr(float roomHumidity);

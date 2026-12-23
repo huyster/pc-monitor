@@ -91,6 +91,16 @@
           "objID": "b496009f-11d0-43a6-ccf2-36f65d85a307",
           "fileName": "ui.c",
           "template": "#if defined(EEZ_FOR_LVGL)\n#include <eez/core/vars.h>\n#endif\n\n#include \"ui.h\"\n#include \"screens.h\"\n#include \"images.h\"\n#include \"actions.h\"\n#include \"vars.h\"\n\n//${eez-studio GUI_ASSETS_DEF}\n\n//${eez-studio LVGL_NATIVE_VARS_TABLE_DEF}\n\n//${eez-studio LVGL_ACTIONS_ARRAY_DEF}\n\n#if defined(EEZ_FOR_LVGL)\n\nvoid ui_init() {\n    eez_flow_init(assets, sizeof(assets), (lv_obj_t **)&objects, sizeof(objects), images, sizeof(images), actions);\n}\n\nvoid ui_tick() {\n    eez_flow_tick();\n    tick_screen(g_currentScreen);\n}\n\n#else\n\n#include <string.h>\n\nstatic int16_t currentScreen = -1;\n\nstatic lv_obj_t *getLvglObjectFromIndex(int32_t index) {\n    if (index == -1) {\n        return 0;\n    }\n    return ((lv_obj_t **)&objects)[index];\n}\n\nvoid loadScreen(enum ScreensEnum screenId) {\n    currentScreen = screenId - 1;\n    lv_obj_t *screen = getLvglObjectFromIndex(currentScreen);\n    lv_scr_load_anim(screen, LV_SCR_LOAD_ANIM_FADE_IN, 200, 0, false);\n}\n\nvoid ui_init() {\n    create_screens();\n//${eez-studio LVGL_LOAD_FIRST_SCREEN}\n}\n\nvoid ui_tick() {\n    tick_screen(currentScreen);\n}\n\n#endif\n"
+        },
+        {
+          "objID": "0beec374-5e15-4383-b89e-4775f5aa6bf8",
+          "fileName": "helpers.cpp",
+          "template": "#include \"helpers.h\"\r\n\r\n// Callback to adjust the object's opacity to look like pulsing.\r\nstatic void setOpaCb(void *object, int32_t v)\r\n{\r\n    lv_obj_set_style_opa((lv_obj_t *)object, v, LV_PART_MAIN);\r\n}\r\n\r\n// Call this to start the object pulsing.\r\nvoid startPulse(lv_obj_t *object)\r\n{\r\n    if (!object)\r\n    {\r\n        return;\r\n    }\r\n    \r\n    lv_anim_t a;\r\n    lv_anim_init(&a);\r\n    lv_anim_set_var(&a, object);\r\n    lv_anim_set_values(&a, LV_OPA_COVER, LV_OPA_TRANSP); // 255 down to 0\r\n    lv_anim_set_time(&a, 500);                          // 500ms fade out\r\n    lv_anim_set_playback_time(&a, 500);                 // 500ms fade back in\r\n    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);\r\n    lv_anim_set_exec_cb(&a, setOpaCb);\r\n    lv_anim_start(&a);\r\n}\r\n\r\n// Call this to stop the pulsing.\r\nvoid stopPulse(lv_obj_t *object, bool showObject)\r\n{\r\n    if (!object)\r\n    {\r\n        return;\r\n    }\r\n    \r\n    lv_anim_del(object, setOpaCb);\r\n    lv_obj_set_style_opa(object, showObject ? LV_OPA_100 : LV_OPA_0, LV_PART_MAIN);\r\n}\r\n\r\n// The callback receives the interpolated number 'v' and updates the arc\r\nstatic void setArcValCb(void * object, int32_t v)\r\n{\r\n    lv_arc_set_value((lv_obj_t *)object, v);\r\n}\r\n\r\n// Call this whenever your sensor gets a new reading (e.g., animate_arc(objects.temp_arc, 25))\r\nvoid animateArc(lv_obj_t *object, int32_t new_val)\r\n{\r\n    if (!object)\r\n    {\r\n        return;\r\n    }\r\n    \r\n    lv_anim_t a;\r\n    lv_anim_init(&a);\r\n    lv_anim_set_var(&a, object);\r\n    \r\n    // Slide from whatever value the arc currently shows to the new value\r\n    lv_anim_set_values(&a, lv_arc_get_value(object), new_val); \r\n    lv_anim_set_time(&a, 400); // 400ms smooth glide\r\n    lv_anim_set_path_cb(&a, lv_anim_path_ease_out); // Starts fast, slows down gently at the target\r\n    lv_anim_set_exec_cb(&a, setArcValCb);\r\n    \r\n    lv_anim_start(&a);\r\n}"
+        },
+        {
+          "objID": "1b470ec8-2b97-4a71-fd6f-fff57e21436e",
+          "fileName": "helpers.h",
+          "template": "#pragma once\n#include <lvgl.h>\n\nvoid startPulse(lv_obj_t *object);\nvoid stopPulse(lv_obj_t *object, bool showObject);\nvoid animateArc(lv_obj_t *object, int32_t new_val);"
         }
       ],
       "destinationFolder": "..\\src\\ui",
@@ -123,22 +133,6 @@
         "objID": "57eacc6e-b3e1-4652-c0cf-9bf3d7d050f0",
         "name": "status_details_text",
         "type": "string",
-        "defaultValue": "0",
-        "persistent": false,
-        "native": false
-      },
-      {
-        "objID": "86d1bf7f-59bf-455c-bd21-1205fa7dfc6b",
-        "name": "cpu_load",
-        "type": "float",
-        "defaultValue": "0",
-        "persistent": false,
-        "native": false
-      },
-      {
-        "objID": "e8de48e3-3af6-4669-a9db-6bc97ef0d92d",
-        "name": "gpu_load",
-        "type": "float",
         "defaultValue": "0",
         "persistent": false,
         "native": false
@@ -286,6 +280,24 @@
       {
         "objID": "c27bc8d1-01ab-4544-f0fd-8e65578e7747",
         "name": "pc_name",
+        "type": "string",
+        "size": null,
+        "defaultValue": "\"\"",
+        "persistent": false,
+        "native": false
+      },
+      {
+        "objID": "7a1b3d42-26dd-4379-fc99-d6d394335905",
+        "name": "room_temp",
+        "type": "string",
+        "size": null,
+        "defaultValue": "\"\"",
+        "persistent": false,
+        "native": false
+      },
+      {
+        "objID": "284df9d3-e922-4072-9d5a-a987aaa95ba6",
+        "name": "room_humidity",
         "type": "string",
         "size": null,
         "defaultValue": "\"\"",
@@ -543,23 +555,24 @@
           "heightUnit": "px",
           "children": [
             {
-              "objID": "619b0118-512d-4ffb-df2d-62deabc15f02",
+              "objID": "27357814-c95f-4887-b122-499fd2d9f793",
               "type": "LVGLLabelWidget",
               "left": 0,
-              "top": 10,
+              "top": 5,
               "width": 100,
-              "height": 30,
+              "height": 16,
               "customInputs": [],
               "customOutputs": [],
               "style": {
-                "objID": "1246a4d5-e1d2-4cf0-c6a1-b4b14d367a2e",
+                "objID": "563edea2-f5df-422c-8690-eb33b38eebd8",
                 "useStyle": "default",
                 "conditionalStyles": [],
                 "childStyles": []
               },
+              "locked": true,
               "timeline": [],
               "eventHandlers": [],
-              "identifier": "connection_warning",
+              "identifier": "pc_name",
               "leftUnit": "px",
               "topUnit": "px",
               "widthUnit": "%",
@@ -576,12 +589,12 @@
               "disabledStateType": "literal",
               "states": "",
               "localStyles": {
-                "objID": "aecc07b3-36ca-4c48-dee7-7f5731d317e0",
+                "objID": "6a2705ac-c22c-49c4-b35b-bb64d917eb47",
                 "definition": {
                   "MAIN": {
                     "DEFAULT": {
-                      "text_font": "MONTSERRAT_28",
-                      "text_color": "#FF0000",
+                      "text_color": "#4DFF4A",
+                      "text_font": "MONTSERRAT_14",
                       "text_align": "CENTER"
                     }
                   }
@@ -589,7 +602,162 @@
               },
               "group": "",
               "groupIndex": 0,
-              "text": "\\uf071",
+              "text": "pc_name",
+              "textType": "expression",
+              "longMode": "CLIP",
+              "recolor": false,
+              "previewValue": "MAIN-PC",
+              "useStaticText": true
+            },
+            {
+              "objID": "38d313a2-fa08-48e9-f78d-981e1d618c94",
+              "type": "LVGLLabelWidget",
+              "left": 0,
+              "top": 40,
+              "width": 100,
+              "height": 18,
+              "customInputs": [],
+              "customOutputs": [],
+              "style": {
+                "objID": "029638e5-0a3f-4405-fdcf-97f65d5b5026",
+                "useStyle": "default",
+                "conditionalStyles": [],
+                "childStyles": []
+              },
+              "locked": true,
+              "timeline": [],
+              "eventHandlers": [],
+              "identifier": "room_temp",
+              "leftUnit": "px",
+              "topUnit": "px",
+              "widthUnit": "%",
+              "heightUnit": "content",
+              "children": [],
+              "widgetFlags": "CLICK_FOCUSABLE|GESTURE_BUBBLE|PRESS_LOCK|SCROLLABLE|SCROLL_CHAIN_HOR|SCROLL_CHAIN_VER|SCROLL_ELASTIC|SCROLL_MOMENTUM|SCROLL_WITH_ARROW|SNAPPABLE",
+              "hiddenFlagType": "literal",
+              "clickableFlagType": "literal",
+              "flagScrollbarMode": "",
+              "flagScrollDirection": "",
+              "scrollSnapX": "",
+              "scrollSnapY": "",
+              "checkedStateType": "literal",
+              "disabledStateType": "literal",
+              "states": "",
+              "useStyle": "dial_temp",
+              "localStyles": {
+                "objID": "fcacccce-a90d-4228-b64e-756b03a3c02a",
+                "definition": {
+                  "MAIN": {
+                    "DEFAULT": {
+                      "text_color": "navajowhite",
+                      "text_align": "CENTER",
+                      "text_font": "MONTSERRAT_16"
+                    }
+                  }
+                }
+              },
+              "group": "",
+              "groupIndex": 0,
+              "text": "room_temp",
+              "textType": "expression",
+              "longMode": "WRAP",
+              "recolor": false,
+              "previewValue": "20.4°C",
+              "useStaticText": true
+            },
+            {
+              "objID": "e5b4ea9a-5aa7-4ad3-f7ce-43315efeeb8e",
+              "type": "LVGLLabelWidget",
+              "left": 0,
+              "top": 60,
+              "width": 100,
+              "height": 16,
+              "customInputs": [],
+              "customOutputs": [],
+              "style": {
+                "objID": "5d8724b0-1c5e-4641-e8b8-b5b15b19e903",
+                "useStyle": "default",
+                "conditionalStyles": [],
+                "childStyles": []
+              },
+              "timeline": [],
+              "eventHandlers": [],
+              "identifier": "room_humidity",
+              "leftUnit": "px",
+              "topUnit": "px",
+              "widthUnit": "%",
+              "heightUnit": "content",
+              "children": [],
+              "widgetFlags": "CLICK_FOCUSABLE|GESTURE_BUBBLE|PRESS_LOCK|SCROLLABLE|SCROLL_CHAIN_HOR|SCROLL_CHAIN_VER|SCROLL_ELASTIC|SCROLL_MOMENTUM|SCROLL_WITH_ARROW|SNAPPABLE",
+              "hiddenFlagType": "literal",
+              "clickableFlagType": "literal",
+              "flagScrollbarMode": "",
+              "flagScrollDirection": "",
+              "scrollSnapX": "",
+              "scrollSnapY": "",
+              "checkedStateType": "literal",
+              "disabledStateType": "literal",
+              "states": "",
+              "useStyle": "dial_percent",
+              "localStyles": {
+                "objID": "7e10c1f1-5cc9-4c05-85fe-acd093f845da",
+                "definition": {
+                  "MAIN": {
+                    "DEFAULT": {
+                      "text_color": "navajowhite"
+                    }
+                  }
+                }
+              },
+              "group": "",
+              "groupIndex": 0,
+              "text": "room_humidity",
+              "textType": "expression",
+              "longMode": "WRAP",
+              "recolor": false,
+              "previewValue": "45.3%",
+              "useStaticText": true
+            },
+            {
+              "objID": "c1e65897-a826-48a3-8a42-7fc3777110c4",
+              "type": "LVGLLabelWidget",
+              "left": 0,
+              "top": 89,
+              "width": 100,
+              "height": 18,
+              "customInputs": [],
+              "customOutputs": [],
+              "style": {
+                "objID": "fce61b2a-5916-444b-e413-e0768e5cd31d",
+                "useStyle": "default",
+                "conditionalStyles": [],
+                "childStyles": []
+              },
+              "locked": true,
+              "timeline": [],
+              "eventHandlers": [],
+              "leftUnit": "px",
+              "topUnit": "px",
+              "widthUnit": "%",
+              "heightUnit": "content",
+              "children": [],
+              "widgetFlags": "CLICK_FOCUSABLE|GESTURE_BUBBLE|PRESS_LOCK|SCROLLABLE|SCROLL_CHAIN_HOR|SCROLL_CHAIN_VER|SCROLL_ELASTIC|SCROLL_MOMENTUM|SCROLL_WITH_ARROW|SNAPPABLE",
+              "hiddenFlagType": "literal",
+              "clickableFlagType": "literal",
+              "flagScrollbarMode": "",
+              "flagScrollDirection": "",
+              "scrollSnapX": "",
+              "scrollSnapY": "",
+              "checkedStateType": "literal",
+              "disabledStateType": "literal",
+              "states": "",
+              "useStyle": "dial_name",
+              "localStyles": {
+                "objID": "2b95da69-da23-4832-fbb3-e8b098053669"
+              },
+              "group": "",
+              "groupIndex": 0,
+              "text": "ROOM",
               "textType": "literal",
               "longMode": "WRAP",
               "recolor": false,
@@ -598,7 +766,7 @@
             {
               "objID": "7d2bd30a-c168-4912-8943-86baf1f7b2df",
               "type": "LVGLContainerWidget",
-              "left": 27,
+              "left": 10,
               "top": 0,
               "width": 110,
               "height": 110,
@@ -610,7 +778,7 @@
                 "conditionalStyles": [],
                 "childStyles": []
               },
-              "locked": false,
+              "locked": true,
               "timeline": [],
               "eventHandlers": [],
               "identifier": "dial_1",
@@ -663,10 +831,10 @@
                   "useAngle": false,
                   "rangeMin": 0,
                   "rangeMinType": "literal",
-                  "rangeMax": 100,
+                  "rangeMax": 1000,
                   "rangeMaxType": "literal",
-                  "value": "cpu_load",
-                  "valueType": "expression",
+                  "value": 345,
+                  "valueType": "literal",
                   "previewValue": "25",
                   "mode": "NORMAL",
                   "startAngle": 135,
@@ -826,7 +994,7 @@
                   },
                   "group": "",
                   "groupIndex": 0,
-                  "text": "GPU",
+                  "text": "CPU",
                   "textType": "literal",
                   "longMode": "WRAP",
                   "recolor": false,
@@ -853,7 +1021,7 @@
             {
               "objID": "2e541669-87bf-4642-bef8-afe5e260d0a8",
               "type": "LVGLContainerWidget",
-              "left": 185,
+              "left": 200,
               "top": 0,
               "width": 110,
               "height": 110,
@@ -865,7 +1033,7 @@
                 "conditionalStyles": [],
                 "childStyles": []
               },
-              "locked": false,
+              "locked": true,
               "timeline": [],
               "eventHandlers": [],
               "identifier": "dial_2",
@@ -918,10 +1086,10 @@
                   "useAngle": false,
                   "rangeMin": 0,
                   "rangeMinType": "literal",
-                  "rangeMax": 100,
+                  "rangeMax": 1000,
                   "rangeMaxType": "literal",
-                  "value": "gpu_load",
-                  "valueType": "expression",
+                  "value": 35,
+                  "valueType": "literal",
                   "previewValue": "25",
                   "mode": "NORMAL",
                   "startAngle": 135,
@@ -1120,7 +1288,7 @@
                 "conditionalStyles": [],
                 "childStyles": []
               },
-              "locked": false,
+              "locked": true,
               "timeline": [],
               "eventHandlers": [],
               "identifier": "drive_1",
@@ -1356,7 +1524,7 @@
                 "conditionalStyles": [],
                 "childStyles": []
               },
-              "locked": false,
+              "locked": true,
               "timeline": [],
               "eventHandlers": [],
               "identifier": "drive_2",
@@ -1592,7 +1760,7 @@
                 "conditionalStyles": [],
                 "childStyles": []
               },
-              "locked": false,
+              "locked": true,
               "timeline": [],
               "eventHandlers": [],
               "identifier": "drive_3",
@@ -1828,7 +1996,7 @@
                 "conditionalStyles": [],
                 "childStyles": []
               },
-              "locked": false,
+              "locked": true,
               "timeline": [],
               "eventHandlers": [],
               "identifier": "drive_4",
@@ -2050,26 +2218,27 @@
               "groupIndex": 0
             },
             {
-              "objID": "27357814-c95f-4887-b122-499fd2d9f793",
+              "objID": "619b0118-512d-4ffb-df2d-62deabc15f02",
               "type": "LVGLLabelWidget",
-              "left": 0,
-              "top": 80,
-              "width": 100,
-              "height": 16,
+              "left": 288,
+              "top": 0,
+              "width": 32,
+              "height": 30,
               "customInputs": [],
               "customOutputs": [],
               "style": {
-                "objID": "563edea2-f5df-422c-8690-eb33b38eebd8",
+                "objID": "1246a4d5-e1d2-4cf0-c6a1-b4b14d367a2e",
                 "useStyle": "default",
                 "conditionalStyles": [],
                 "childStyles": []
               },
+              "locked": false,
               "timeline": [],
               "eventHandlers": [],
-              "identifier": "pc_name",
+              "identifier": "connection_warning",
               "leftUnit": "px",
               "topUnit": "px",
-              "widthUnit": "%",
+              "widthUnit": "content",
               "heightUnit": "content",
               "children": [],
               "widgetFlags": "CLICK_FOCUSABLE|GESTURE_BUBBLE|PRESS_LOCK|SCROLLABLE|SCROLL_CHAIN_HOR|SCROLL_CHAIN_VER|SCROLL_ELASTIC|SCROLL_MOMENTUM|SCROLL_WITH_ARROW|SNAPPABLE",
@@ -2083,12 +2252,12 @@
               "disabledStateType": "literal",
               "states": "",
               "localStyles": {
-                "objID": "6a2705ac-c22c-49c4-b35b-bb64d917eb47",
+                "objID": "aecc07b3-36ca-4c48-dee7-7f5731d317e0",
                 "definition": {
                   "MAIN": {
                     "DEFAULT": {
-                      "text_color": "#4DFF4A",
-                      "text_font": "MONTSERRAT_14",
+                      "text_font": "MONTSERRAT_28",
+                      "text_color": "#FF0000",
                       "text_align": "CENTER"
                     }
                   }
@@ -2096,11 +2265,10 @@
               },
               "group": "",
               "groupIndex": 0,
-              "text": "pc_name",
-              "textType": "expression",
-              "longMode": "CLIP",
+              "text": "\\uf071",
+              "textType": "literal",
+              "longMode": "WRAP",
               "recolor": false,
-              "previewValue": "MAIN-PC",
               "useStaticText": true
             }
           ],
@@ -2186,7 +2354,7 @@
               "DEFAULT": {
                 "text_font": "MONTSERRAT_16",
                 "text_align": "CENTER",
-                "text_color": "#FFFFFF"
+                "text_color": "whitesmoke"
               }
             }
           }
@@ -2264,7 +2432,7 @@
           "definition": {
             "MAIN": {
               "DEFAULT": {
-                "text_color": "#FFFFFF",
+                "text_color": "cornflowerblue",
                 "text_align": "CENTER"
               }
             }
@@ -2282,7 +2450,7 @@
             "MAIN": {
               "DEFAULT": {
                 "pad_left": 5,
-                "text_color": "#FFFFFF",
+                "text_color": "cornflowerblue",
                 "text_align": "LEFT"
               }
             }
@@ -2300,7 +2468,7 @@
             "MAIN": {
               "DEFAULT": {
                 "text_font": "google_fonts_24",
-                "text_color": "#FFFFFF"
+                "text_color": "chartreuse"
               }
             }
           }

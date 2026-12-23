@@ -2,6 +2,8 @@
   "files": [
     "actions.h",
     "fonts.h",
+    "helpers.cpp",
+    "helpers.h",
     "images.c",
     "images.h",
     "screens.c",

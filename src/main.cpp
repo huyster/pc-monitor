@@ -8,18 +8,26 @@
 #include <ui/screens.h>
 #include "lhm_json_parser.h"
 #include "app_helper.h"
+#include <Wire.h>
+#include <Adafruit_AHTX0.h>
 
 
 // Boot screen volatiles...
-volatile bool v_show_boot_page = false;
+volatile bool v_show_boot_page = true;
 static char v_boot_status[60] = "";
 static char v_boot_status_details[32] = "";
-
+volatile bool v_aht20_started = false;
 
 // Display items...
 static const uint32_t SCREEN_WIDTH  = 320;
 static const uint32_t SCREEN_HEIGHT = 240;
 TFT_eSPI tft = TFT_eSPI();
+
+
+// Temprature sensor...
+#define I2C_DATA 17
+#define I2C_CLOCK 18
+Adafruit_AHTX0 aht;
 
 
 // LVGL items...
@@ -41,14 +49,15 @@ TaskHandle_t networkTaskHandle = NULL;
 
 
 // Function prototypes... setup() & loop() always top!
-void networkTask(void *parameter);
+void bootupTask(void *parameter);
+void pollTelemetryTask(void *parameter);
 
 void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map);
 static uint32_t my_tick_get_cb(void);
 
 void processOtaStatus(OtaStatusEnum status, int progress);
 void processNetworkStatus(WifiStatusEnum status, const char *additionalInfo);
-void pollForData(void *parameter);
+void initialiseAhtSensor();
 
 void updateMatrixRain(TFT_eSPI &tft, bool reset = false);
 
@@ -58,6 +67,10 @@ void setup()
 {
     Serial.begin(115200);
     delay(500);
+
+    // Initialise custom I2C pins...
+    Wire.begin(I2C_DATA, I2C_CLOCK);
+
 
     // Initialise display hardware...
     tft.init();
@@ -80,7 +93,7 @@ void setup()
 
     // Runs Wi-Fi monitoring and OTA on Core0...
     xTaskCreatePinnedToCore(
-        networkTask,
+        bootupTask,
         "Network_Task",
         4096,
         NULL,
@@ -89,7 +102,7 @@ void setup()
         0
     );
 
-    //5. Poll LHM for data...
+    //5. Poll LHM for telemetry...
     static PollerConfig pollerConfig = {
         .url = LHM_URL,
         .pollIntervalMs = 1000,
@@ -108,7 +121,7 @@ void setup()
     node.set(true);
 
     xTaskCreatePinnedToCore(
-        pollForData,
+        pollTelemetryTask,
         "LHM_Poller",
         4096*2,
         &pollerConfig,
@@ -118,12 +131,11 @@ void setup()
     );
 }
 
-// Add smoothed display variables alongside your volatile target variables
-float disp_cpu_load = 0.0f;
-float disp_gpu_load = 0.0f;
 void loop()
 {
     static int currentScreen = -1;
+    static uint32_t lastAhtPolled = 0;
+    static sensors_event_t humidity, temp;
 
     if (v_show_boot_page)
     {
@@ -139,6 +151,15 @@ void loop()
     }
     else
     {
+        uint32_t now = millis();
+        if (v_aht20_started && (now - lastAhtPolled >= 5000))
+        {
+            aht.getEvent(&humidity, &temp);
+            setRoomTempStr(temp.temperature);
+            setRoomHumidityStr(humidity.relative_humidity);
+            lastAhtPolled = now;
+        }
+
         bool forceStyleUpdate = false;
         if (currentScreen != SCREEN_ID_MONITOR)
         {
@@ -148,21 +169,6 @@ void loop()
             forceStyleUpdate = true;
         }
 
-        // Smoothly glide 15% closer to the target every 16ms frame (~60 FPS)
-        disp_cpu_load += (v_cpu_load - disp_cpu_load) * 0.15f;
-        disp_gpu_load += (v_gpu_load - disp_gpu_load) * 0.15f;
-
-        // Snap when within 0.1% so LVGL stops redrawing once settled
-        if (fabsf(v_cpu_load - disp_cpu_load) < 0.1f)
-        {
-            disp_cpu_load = v_cpu_load;
-        }
-        if (fabsf(v_gpu_load - disp_gpu_load) < 0.1f)
-        {
-            disp_gpu_load = v_gpu_load;
-        }
-        set_var_cpu_load(disp_cpu_load);
-        set_var_gpu_load(disp_gpu_load);
         set_var_pc_name(v_pc_name);
         set_warning(v_show_warning);
         update_monitoring_styles(forceStyleUpdate);
@@ -174,12 +180,14 @@ void loop()
 }
 
 
-
-void networkTask(void *parameter)
+void bootupTask(void *parameter)
 {
     // Runs on Core 0 while Core 1 renders the LVGL boot screen
+    v_show_boot_page = true;
     setupWiFi(WIFI_SSID, WIFI_PASS, 15000, processNetworkStatus);
     setupOTA(OTA_HOST, OTA_PASS, processOtaStatus);
+    initialiseAhtSensor();
+    v_show_boot_page = false;
 
     for (;;)
     {
@@ -250,7 +258,6 @@ void processNetworkStatus(WifiStatusEnum status, const char *additionalInfo)
     {
         case WIFI_CONNECTING:
             strlcpy(v_boot_status, "WiFi Connecting to:", sizeof(v_boot_status));
-            v_show_boot_page = true;
             break;
         case WIFI_CONNECTED:
             strlcpy(v_boot_status, "WiFi Connected:", sizeof(v_boot_status));
@@ -259,28 +266,24 @@ void processNetworkStatus(WifiStatusEnum status, const char *additionalInfo)
         case WIFI_FAILED:
             strlcpy(v_boot_status, "WiFi Initial connection timed out.", sizeof(v_boot_status));
             vTaskDelay(pdMS_TO_TICKS(2000));
-            v_show_boot_page = false;
             break;
         case NTP_SYNCING:
             strlcpy(v_boot_status, "NTP Syncing time.", sizeof(v_boot_status));
-            v_show_boot_page = true;
             break;
         case NTP_SYNCED:
             strlcpy(v_boot_status, "NTP Time synced:", sizeof(v_boot_status));
             vTaskDelay(pdMS_TO_TICKS(2000));
-            v_show_boot_page = false;
             break;
         case NTP_FAILED:
             strlcpy(v_boot_status, "NTP Sync timed out.", sizeof(v_boot_status));
             vTaskDelay(pdMS_TO_TICKS(2000));
-            v_show_boot_page = false;
             break;
         default:
             break;
     }
 }
 
-void pollForData(void *parameter)
+void pollTelemetryTask(void *parameter)
 {
     // Cast void* back to your struct pointer (with safe defaults if null)
     const PollerConfig *cfg = (const PollerConfig *)parameter;
@@ -363,7 +366,31 @@ void pollForData(void *parameter)
     }
 }
 
+void initialiseAhtSensor()
+{
+    strlcpy(v_boot_status, "Initialising AHT30 sensor.", sizeof(v_boot_status));
 
+    for (int i = 0; i < 10; i++)
+    {
+        if (aht.begin())
+        {
+            v_aht20_started = true;
+            break;
+        }
+    }
+
+    if (v_aht20_started)
+    {
+        strlcpy(v_boot_status, "AHT30 sensor initialised.", sizeof(v_boot_status));
+    }
+    else
+    {
+        strlcpy(v_boot_status, "AHT30 sensor failed to initialise.", sizeof(v_boot_status));
+    }
+    strlcpy(v_boot_status_details, "", sizeof(v_boot_status));
+
+    vTaskDelay(pdMS_TO_TICKS(2000));
+}
 
 
 

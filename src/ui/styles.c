@@ -79,7 +79,7 @@ void remove_style_dial_arc(lv_obj_t *obj) {
 void init_style_dial_name_MAIN_DEFAULT(lv_style_t *style) {
     lv_style_set_text_font(style, &lv_font_montserrat_16);
     lv_style_set_text_align(style, LV_TEXT_ALIGN_CENTER);
-    lv_style_set_text_color(style, lv_color_hex(0xffffff));
+    lv_style_set_text_color(style, lv_color_hex(0xf5f5f5));
 };
 
 lv_style_t *get_style_dial_name_MAIN_DEFAULT() {
@@ -216,7 +216,7 @@ void remove_style_space_bar(lv_obj_t *obj) {
 //
 
 void init_style_space_free_MAIN_DEFAULT(lv_style_t *style) {
-    lv_style_set_text_color(style, lv_color_hex(0xffffff));
+    lv_style_set_text_color(style, lv_color_hex(0x6495ed));
     lv_style_set_text_align(style, LV_TEXT_ALIGN_CENTER);
 };
 
@@ -246,7 +246,7 @@ void remove_style_space_free(lv_obj_t *obj) {
 
 void init_style_drive_name_MAIN_DEFAULT(lv_style_t *style) {
     lv_style_set_pad_left(style, 5);
-    lv_style_set_text_color(style, lv_color_hex(0xffffff));
+    lv_style_set_text_color(style, lv_color_hex(0x6495ed));
     lv_style_set_text_align(style, LV_TEXT_ALIGN_LEFT);
 };
 
@@ -276,7 +276,7 @@ void remove_style_drive_name(lv_obj_t *obj) {
 
 void init_style_drive_icon_MAIN_DEFAULT(lv_style_t *style) {
     lv_style_set_text_font(style, &ui_font_google_fonts_24);
-    lv_style_set_text_color(style, lv_color_hex(0xffffff));
+    lv_style_set_text_color(style, lv_color_hex(0x7fff00));
 };
 
 lv_style_t *get_style_drive_icon_MAIN_DEFAULT() {

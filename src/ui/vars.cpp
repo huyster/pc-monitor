@@ -1,12 +1,13 @@
 #include <cstring>
-// #include <string>
 #include "vars.h"
 #include "screens.h"
 #include "app_helper.h"
+#include "helpers.h"
 
 volatile bool v_monitoring_dirty = false;
 
-static lv_color_t getThresholdColour(int tempC) {
+static lv_color_t getThresholdColour(int tempC)
+{
     if (tempC >= 85) return lv_color_hex(0xFF3B30); // Critical Red
     if (tempC >= 75) return lv_color_hex(0xFB923C); // Hot Orange
     if (tempC >= 65) return lv_color_hex(0xFBBF24); // Warm Amber
@@ -14,7 +15,7 @@ static lv_color_t getThresholdColour(int tempC) {
     return lv_color_hex(0x38BDF8);                  // Idle Cyan
 }
 
-static char boot_status_text[60];
+static char boot_status_text[60] = "Booting.";
 extern "C" void set_var_boot_status_text(const char *value)
 {
     strlcpy(boot_status_text, value, sizeof(boot_status_text));
@@ -42,6 +43,7 @@ static char gpuLoadStr[16] = "--.-%";
 ChipDetails lvgl_chips[2];
 DriveDetails lvgl_drives[4];
 
+// This is on Core0...
 void set_monitoring_details(const ChipDetails (&chips)[2], const DriveDetails (&drives)[4])
 {
     size_t count = sizeof(lvgl_chips) / sizeof(lvgl_chips[0]);
@@ -93,6 +95,9 @@ void update_monitoring_styles(bool forceUpdate)
     }
     v_monitoring_dirty = false;
 
+    animateArc(objects.dial_arc_1, lvgl_chips[0].load*10);
+    animateArc(objects.dial_arc_2, lvgl_chips[1].load*10);
+
     lv_obj_t *temp_objects[2] = {
         objects.dial_temp_1,
         objects.dial_temp_2,
@@ -128,7 +133,14 @@ void set_warning(bool showWarning)
     if (objects.connection_warning != NULL && showWarning != lastState)
     {
         lastState = showWarning;
-        lv_obj_set_style_opa(objects.connection_warning, showWarning ? LV_OPA_100 : LV_OPA_0, LV_PART_MAIN);
+        if (showWarning)
+        {
+            startPulse(objects.connection_warning);
+        }
+        else
+        {
+            stopPulse(objects.connection_warning, false);
+        }
     }
 }
 
@@ -142,27 +154,6 @@ extern "C" const char *get_var_pc_name()
     return pcName;
 }
 
-
-
-static float cpuLoad = 0.0f;
-extern "C" void set_var_cpu_load(float value)
-{
-    cpuLoad = value;
-}
-extern "C" float get_var_cpu_load()
-{
-    return cpuLoad;
-}
-
-static float gpuLoad = 0.0f;
-extern "C" void set_var_gpu_load(float value)
-{
-    gpuLoad = value;
-}
-extern "C" float get_var_gpu_load()
-{
-    return gpuLoad;
-}
 
 extern "C" void set_var_cpu_temp(const char *value) {}
 extern "C" const char *get_var_cpu_temp()
@@ -249,3 +240,28 @@ extern "C" void set_var_drive_free_4(const char *value) {}
 extern "C" const char *get_var_drive_free_4() {
     return lvgl_drives[3].space;
 }
+
+static char roomTempStr[16] = "n/a";
+void setRoomTempStr(float roomTemp)
+{
+    snprintf(roomTempStr, sizeof(roomTempStr), "%.1f°C", roomTemp);
+}
+extern "C" void set_var_room_temp(const char *value) {}
+extern "C" const char *get_var_room_temp()
+{
+    return roomTempStr;
+}
+
+static char roomHumidityStr[16] = "n/a";
+void setRoomHumidityStr(float roomHumidity)
+{
+    snprintf(roomHumidityStr, sizeof(roomHumidityStr), "%.1f%%", roomHumidity);
+}
+extern "C" void set_var_room_humidity(const char *value) {}
+extern "C" const char *get_var_room_humidity()
+{
+    return roomHumidityStr;
+}
+
+
+

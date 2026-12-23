@@ -11,15 +11,20 @@ extern "C" {
 
 enum ScreensEnum {
     _SCREEN_ID_FIRST = 1,
-    SCREEN_ID_MONITOR = 1,
-    SCREEN_ID_BOOTING = 2,
+    SCREEN_ID_BOOTING = 1,
+    SCREEN_ID_MONITOR = 2,
     _SCREEN_ID_LAST = 2
 };
 
 typedef struct _objects_t {
-    lv_obj_t *monitor;
     lv_obj_t *booting;
-    lv_obj_t *connection_warning;
+    lv_obj_t *monitor;
+    lv_obj_t *obj0;
+    lv_obj_t *boot_status_text;
+    lv_obj_t *status_detail;
+    lv_obj_t *pc_name;
+    lv_obj_t *room_temp;
+    lv_obj_t *room_humidity;
     lv_obj_t *dial_1;
     lv_obj_t *dial_arc_1;
     lv_obj_t *dial_temp_1;
@@ -50,19 +55,16 @@ typedef struct _objects_t {
     lv_obj_t *space_free_4;
     lv_obj_t *drive_icon_4;
     lv_obj_t *drive_name_4;
-    lv_obj_t *pc_name;
-    lv_obj_t *obj0;
-    lv_obj_t *boot_status_text;
-    lv_obj_t *status_detail;
+    lv_obj_t *connection_warning;
 } objects_t;
 
 extern objects_t objects;
 
-void create_screen_monitor();
-void tick_screen_monitor();
-
 void create_screen_booting();
 void tick_screen_booting();
+
+void create_screen_monitor();
+void tick_screen_monitor();
 
 void tick_screen_by_id(enum ScreensEnum screenId);
 void tick_screen(int screen_index);
